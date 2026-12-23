@@ -20,7 +20,7 @@ using Timer = System.Windows.Forms.Timer;
 
 namespace Radient
 {
-    internal enum Palette { Windows, Apps, Websites, Teams }
+    internal enum Palette { Windows, Apps, Websites, Teams, Folders }
 
     public sealed class Switcher : ApplicationContext
     {
@@ -44,6 +44,7 @@ namespace Radient
         private readonly string pinsFile = Path.Combine(SettingsDirectory, "pins.txt");
         private readonly string websitesFile = Path.Combine(SettingsDirectory, "websites.txt");
         private readonly string teamsFile = Path.Combine(SettingsDirectory, "teams-webhook.dat");
+        private readonly string foldersFile = Path.Combine(SettingsDirectory, "folders.txt");
         private readonly string appearanceFile = Path.Combine(SettingsDirectory, "appearance.txt");
         private Uri teamsEndpoint;
         private List<MenuEntry> teamsEntries = new List<MenuEntry>();
@@ -102,6 +103,7 @@ namespace Radient
             trayMenu.Items.Add("Configure pinned apps...", null, (sender, args) => ConfigurePins(Palette.Apps));
             trayMenu.Items.Add("Configure websites...", null, (sender, args) => ConfigurePins(Palette.Websites));
             trayMenu.Items.Add("Configure Teams webhook...", null, (sender, args) => ConfigureTeams());
+            trayMenu.Items.Add("Configure folders...", null, (sender, args) => ConfigurePins(Palette.Folders));
             trayMenu.Items.Add("Appearance...", null, (sender, args) => ConfigureAppearance());
             trayMenu.Items.Add("Exit", null, (sender, args) => ExitThread());
             tray = new NotifyIcon
@@ -183,7 +185,7 @@ namespace Radient
 
             if (held && !canceled && down)
             {
-                bool paletteKey = vk >= Zero && vk <= Zero + (int)Palette.Teams;
+                bool paletteKey = vk >= Zero && vk <= Zero + (int)Palette.Folders;
                 if (paletteKey || vk == Escape || (vk == Tab && menu.Visible && shownPalette == palette))
                 {
                     consumedKeys.Add(vk);
@@ -296,6 +298,11 @@ namespace Radient
                     Notify("Windows did not let Radient switch to \"" + entry.Label + "\".");
                 return;
             }
+            if (entry.Pin.Kind == Palette.Folders && !entry.Pin.FolderExists())
+            {
+                Notify("Could not open \"" + entry.Label + "\": the folder is missing or inaccessible.");
+                return;
+            }
             try
             {
                 Process.Start(entry.Pin.StartInfo());
@@ -308,7 +315,13 @@ namespace Radient
 
         private string PinFile(Palette kind)
         {
-            return kind == Palette.Websites ? websitesFile : pinsFile;
+            switch (kind)
+            {
+                case Palette.Apps: return pinsFile;
+                case Palette.Websites: return websitesFile;
+                case Palette.Folders: return foldersFile;
+                default: throw new ArgumentOutOfRangeException("kind");
+            }
         }
 
         private bool TryReadPins(Palette kind, out List<Pin> pins)
@@ -337,7 +350,7 @@ namespace Radient
 
         private void NotifyPinReadError(Palette kind, Exception error)
         {
-            Notify("Could not read " + (kind == Palette.Websites ? "websites" : "pinned apps") + ": " + error.Message);
+            Notify("Could not read " + Pin.PaletteTitle(kind).ToLowerInvariant() + ": " + error.Message);
         }
 
         private void ConfigurePins(Palette kind)
@@ -673,8 +686,12 @@ namespace Radient
 
     internal sealed class Pin
     {
+        private const string ShellFolderPrefix = "shell:::";
         private static readonly string AliasDirectory = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps") + "\\";
+        private readonly bool isShellFolder;
+        private readonly string shellFolderLabel;
+        public readonly Palette Kind;
         public readonly string Target;
         public readonly string Name;
         public readonly string IconPath;
@@ -682,6 +699,7 @@ namespace Radient
 
         public Pin(Palette kind, string target, string name = "", string iconPath = "")
         {
+            Kind = kind;
             if (name.IndexOfAny(new[] { '\t', '\r', '\n' }) >= 0)
                 throw new ArgumentException("Enter a display name on one line without tabs.");
             Name = name.Trim();
@@ -694,8 +712,26 @@ namespace Radient
                     throw new ArgumentException("Enter a full website URL starting with https:// or http://.");
                 Target = Website.AbsoluteUri;
             }
+            else if (kind == Palette.Folders)
+            {
+                Target = FolderPath(target);
+                isShellFolder = Target.StartsWith(ShellFolderPrefix, StringComparison.Ordinal);
+                if (isShellFolder)
+                    shellFolderLabel = Native.GetShellFolderLabel(Target);
+            }
             else
                 Target = AppPath(target);
+        }
+
+        public static string PaletteTitle(Palette kind)
+        {
+            switch (kind)
+            {
+                case Palette.Apps: return "Pinned apps";
+                case Palette.Websites: return "Websites";
+                case Palette.Folders: return "Folders";
+                default: throw new ArgumentOutOfRangeException("kind");
+            }
         }
 
         private static string AppPath(string path)
@@ -710,9 +746,48 @@ namespace Radient
             return Path.GetFullPath(path);
         }
 
+        private static string FolderPath(string path)
+        {
+            path = path.Trim();
+            if (path.Length >= 2 && (path[0] == '"' || path[0] == '\'') && path[0] == path[path.Length - 1])
+                path = path.Substring(1, path.Length - 2);
+            if (path.StartsWith(ShellFolderPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                Guid id;
+                if (!Guid.TryParseExact(path.Substring(ShellFolderPrefix.Length), "B", out id))
+                    throw new ArgumentException("Enter a shell folder location in the form shell:::{GUID}.");
+                return ShellFolderPrefix + id.ToString("B");
+            }
+            path = Environment.ExpandEnvironmentVariables(path);
+            string root = Path.GetPathRoot(path);
+            if (string.IsNullOrEmpty(root) || root.Length < 3)
+                throw new ArgumentException("Enter a full folder path or a shell:::{GUID} location.");
+            path = Path.GetFullPath(path);
+            return path == Path.GetPathRoot(path) ? path : path.TrimEnd(Path.DirectorySeparatorChar);
+        }
+
+        public bool FolderExists()
+        {
+            return isShellFolder ? shellFolderLabel != null : Directory.Exists(Target);
+        }
+
         public string Label
         {
-            get { return Name.Length == 0 ? (Website == null ? Path.GetFileNameWithoutExtension(Target) : Website.Host) : Name; }
+            get
+            {
+                if (Name.Length > 0)
+                    return Name;
+                if (Website != null)
+                    return Website.Host;
+                if (Kind == Palette.Folders)
+                {
+                    if (isShellFolder)
+                        return shellFolderLabel ?? Target;
+                    string folder = Path.GetFileName(Target);
+                    return folder.Length == 0 ? Target : folder;
+                }
+                return Path.GetFileNameWithoutExtension(Target);
+            }
         }
 
         public override string ToString()
@@ -723,6 +798,13 @@ namespace Radient
 
         public ProcessStartInfo StartInfo()
         {
+            if (isShellFolder)
+            {
+                string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                return new ProcessStartInfo(explorer, Target) { UseShellExecute = false };
+            }
+            if (Kind == Palette.Folders)
+                return new ProcessStartInfo(Target) { UseShellExecute = true, Verb = "explore" };
             // App execution aliases can be passed directly to CreateProcess without resolving the reparse point.
             bool alias = Website == null && Target.StartsWith(AliasDirectory, StringComparison.OrdinalIgnoreCase) &&
                 Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
@@ -1179,8 +1261,8 @@ namespace Radient
             bool windows = palette == Palette.Windows;
             showPreviews = windows && entries.Count > 0;
             hovered = null;
-            title = windows ? "Open windows" : palette == Palette.Websites ? "Websites" :
-                palette == Palette.Teams ? "Recent Teams chats" : "Pinned apps";
+            title = windows ? "Open windows" : palette == Palette.Teams ? "Recent Teams chats" :
+                Pin.PaletteTitle(palette);
             subtitle = entries.Count == 0 ? (windows ? "No windows found" : teamsHint ?? "Configure via tray") :
                 pages > 1 ? string.Format("Tab: {0}/{1}  |  Esc: cancel", page + 1, pages) :
                 "Esc: cancel";
@@ -1270,7 +1352,8 @@ namespace Radient
             if (pin != null && pin.Website != null)
                 favicon = favicons.Get(pin.Website);
             using (Icon icon = pin == null ? Native.GetWindowIcon(entry.Window) :
-                pin.Website == null ? Native.GetPathIcon(pin.Target) : Native.GetPathIcon(".url", true))
+                pin.Kind == Palette.Folders ? Native.GetPathIcon("folder", FileAttributes.Directory) :
+                pin.Website == null ? Native.GetPathIcon(pin.Target) : Native.GetPathIcon(".url", FileAttributes.Normal))
                 return icon == null ? null : icon.ToBitmap();
         }
 
@@ -1459,7 +1542,7 @@ namespace Radient
             this.kind = kind;
             this.save = save;
             bool websites = kind == Palette.Websites;
-            Text = websites ? "Radient - websites" : "Radient - pinned apps";
+            Text = "Radient - " + Pin.PaletteTitle(kind).ToLowerInvariant();
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(680, 300);
             MinimumSize = new Size(480, 240);
@@ -1467,7 +1550,9 @@ namespace Radient
 
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6) };
             buttons.Controls.Add(MakeButton(websites ? "Add link..." : "Add path...", AddPin));
-            if (!websites)
+            if (kind == Palette.Folders)
+                buttons.Controls.Add(MakeButton("Browse...", BrowseFolder));
+            else if (!websites)
                 buttons.Controls.Add(MakeButton("Browse...", BrowsePins));
             var rename = MakeButton("Rename...", RenamePin);
             var changeIcon = MakeButton("Change icon...", ChangeIcon);
@@ -1535,14 +1620,21 @@ namespace Radient
 
         private void AddPin(object sender, EventArgs args)
         {
-            bool website = kind == Palette.Websites;
-            Prompt(website ? "Add website" : "Add app path",
-                website ? "Paste the full URL (https:// or http://):" : "Paste the full path to an .exe or .lnk file:", "", value =>
-            {
-                var pin = new Pin(kind, value);
-                if (!TryAddPin(pin))
-                    throw new ArgumentException(website ? "That link is already pinned." : "That path is already pinned.");
-            });
+            if (kind == Palette.Folders)
+                Prompt("Add folder path", "Paste a full folder path or a shell:::{GUID} location:", "", AddNewPin);
+            else if (kind == Palette.Websites)
+                Prompt("Add website", "Paste the full URL (https:// or http://):", "", AddNewPin);
+            else
+                Prompt("Add app path", "Paste the full path to an .exe or .lnk file:", "", AddNewPin);
+        }
+
+        private void AddNewPin(string target)
+        {
+            var pin = new Pin(kind, target);
+            if (kind == Palette.Folders && !pin.FolderExists())
+                throw new ArgumentException("Choose an existing folder you can access.");
+            if (!TryAddPin(pin))
+                throw new ArgumentException(kind == Palette.Websites ? "That link is already pinned." : "That path is already pinned.");
         }
 
         private void RenamePin(object sender, EventArgs args)
@@ -1552,8 +1644,10 @@ namespace Radient
                 return;
             var pin = (Pin)pins.Items[index];
             bool website = kind == Palette.Websites;
-            Prompt(website ? "Rename website" : "Rename pinned app",
-                website ? "Display name (leave blank to use the website host):" : "Display name (leave blank to use the file name):",
+            bool folder = kind == Palette.Folders;
+            string defaultName = website ? "website host" : folder ? "folder name" : "file name";
+            Prompt(website ? "Rename website" : folder ? "Rename folder" : "Rename pinned app",
+                "Display name (leave blank to use the " + defaultName + "):",
                 pin.Name, value =>
             {
                 pins.Items[index] = new Pin(kind, pin.Target, value, pin.IconPath);
@@ -1664,6 +1758,19 @@ namespace Radient
             }
         }
 
+        private void BrowseFolder(object sender, EventArgs args)
+        {
+            using (var picker = new FolderBrowserDialog { Description = "Choose a folder to pin.", ShowNewFolderButton = false })
+            {
+                if (picker.ShowDialog(this) != DialogResult.OK)
+                    return;
+                try { AddNewPin(picker.SelectedPath); }
+                catch (ArgumentException error) { ShowInputError(this, error); }
+                catch (NotSupportedException error) { ShowInputError(this, error); }
+                catch (PathTooLongException error) { ShowInputError(this, error); }
+            }
+        }
+
         private void Save(object sender, EventArgs args)
         {
             try
@@ -1679,7 +1786,7 @@ namespace Radient
 
         private void ShowSaveError(Exception error)
         {
-            string title = kind == Palette.Websites ? "Could not save websites" : "Could not save pinned apps";
+            string title = "Could not save " + Pin.PaletteTitle(kind).ToLowerInvariant();
             MessageBox.Show(this, error.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -1737,6 +1844,11 @@ namespace Radient
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info,
             uint size, uint flags);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int SHParseDisplayName(string name, IntPtr context, out IntPtr item,
+            uint attributeMask, out uint attributes);
+        [DllImport("shell32.dll", ExactSpelling = true)]
+        private static extern int SHGetNameFromIDList(IntPtr item, uint nameType, out IntPtr name);
         [DllImport("user32.dll")]
         private static extern bool DestroyIcon(IntPtr icon);
         [DllImport("user32.dll", SetLastError = true)]
@@ -1808,15 +1920,34 @@ namespace Radient
             return CloneIcon(icon);
         }
 
-        public static Icon GetPathIcon(string path, bool extensionOnly = false)
+        public static string GetShellFolderLabel(string path)
+        {
+            const uint folder = 0x20000000; // SFGAO_FOLDER
+            IntPtr item;
+            uint attributes;
+            int result = SHParseDisplayName(path, IntPtr.Zero, out item, folder, out attributes);
+            try
+            {
+                if (result < 0 || item == IntPtr.Zero || (attributes & folder) == 0)
+                    return null;
+                IntPtr name;
+                result = SHGetNameFromIDList(item, 0, out name);
+                try
+                {
+                    return result < 0 ? path : Marshal.PtrToStringUni(name) ?? path;
+                }
+                finally { Marshal.FreeCoTaskMem(name); }
+            }
+            finally { Marshal.FreeCoTaskMem(item); }
+        }
+
+        public static Icon GetPathIcon(string path, FileAttributes attributes = 0)
         {
             const uint icon = 0x100;
             const uint useFileAttributes = 0x10;
-            const uint normalFile = 0x80;
-            uint attributes = extensionOnly ? normalFile : 0;
-            uint flags = extensionOnly ? icon | useFileAttributes : icon;
+            uint flags = attributes != 0 ? icon | useFileAttributes : icon;
             ShellFileInfo info;
-            if (SHGetFileInfo(path, attributes, out info, (uint)Marshal.SizeOf(typeof(ShellFileInfo)), flags) == IntPtr.Zero
+            if (SHGetFileInfo(path, (uint)attributes, out info, (uint)Marshal.SizeOf(typeof(ShellFileInfo)), flags) == IntPtr.Zero
                 || info.Icon == IntPtr.Zero)
                 return null;
 

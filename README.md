@@ -97,18 +97,23 @@ Radient uses its radial star icon in the tray and its configuration windows. If 
 - **Press `1` while holding backtick** to see pinned apps with 32-pixel icons. Point at a tile and release to launch it. If Windows doesn't supply an icon, Radient shows a generic one.
 - **Press `2` while holding backtick** to see websites. Point at a link and release backtick to open it in your default browser.
 - **Press `3` while holding backtick** to see up to 12 recent Teams chats. Point at a chat and release backtick to open it.
-- Switch between palettes without releasing backtick: **`0`** for open windows, **`1`** for apps, **`2`** for websites, and **`3`** for Teams chats.
-- Press **Tab** while holding backtick to cycle through pages (8 windows or 12 apps/websites per page), or **Esc** to cancel. Releasing away from a tile also cancels.
+- **Press `4` while holding backtick** to see pinned folders. Point at a folder and release backtick to open it in File Explorer.
+- Switch between palettes without releasing backtick: **`0`** for open windows, **`1`** for apps, **`2`** for websites, **`3`** for Teams chats, and **`4`** for folders.
+- Press **Tab** while holding backtick to cycle through pages (8 windows or 12 apps, websites, or folders per page), or **Esc** to cancel. Releasing away from a tile also cancels.
 
 Right-click the Radient notification-area icon and choose **Configure pinned apps...**. Choose **Browse...** to pick `.exe` or `.lnk` files, or **Add path...** to paste a full path. To pin a Windows app execution alias without opening its folder, paste a path such as `%LOCALAPPDATA%\Microsoft\WindowsApps\ms-teams.exe`. Select a pin and choose **Rename...** to change its Radient label (leave it blank to restore the file name). Use **Move up** / **Move down** (or Alt+Up / Alt+Down) to reorder pins; the palette shows them in this order. Choose **Save** to apply changes. The same tray menu lets you exit Radient.
 
 To manage links, right-click the tray icon and choose **Configure websites...**. Choose **Add link...**, paste an `https://` or `http://` address, and choose **Save**. You can rename, reorder, and remove links just like apps. A link uses its website host as its label until you rename it.
 
-Select an app or website and choose **Change icon...** to use an SVG, PNG, JPEG (`.jpg` or `.jpeg`), or ICO file, or **Reset icon** to restore the automatic icon. Radient stores the file path, not a copy; if the file is moved or deleted, it falls back to the automatic icon. SVG files cannot load external resources.
+To pin folders, right-click the tray icon and choose **Configure folders...**. Choose **Browse...** to select a folder or **Add path...** to paste its full path. You can rename, reorder, and remove folders just like apps. Choose **Save** to apply your changes.
+
+**Add path...** also accepts Windows shell folder locations. For example, paste `shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}` to pin **This PC**.
+
+Select an app, website, or folder and choose **Change icon...** to use an SVG, PNG, JPEG (`.jpg` or `.jpeg`), or ICO file, or **Reset icon** to restore the automatic icon. Radient stores the file path, not a copy; if the file is moved or deleted, it falls back to the automatic icon. SVG files cannot load external resources.
 
 Website tiles without a custom icon try the site's `/favicon.ico` in the background. Radient requests only that icon path, not the pinned page, and caches the result until you restart it. Sites without a supported icon at that path keep the generic website icon.
 
-To style all four palettes, right-click the tray icon and choose **Appearance...**. Choose **Original**, **Light**, **Midnight**, or **High contrast** and use **Choose font...** to adjust the typeface, size, bold, or italic. The dialog previews normal and selected tiles. Choose **Save** to apply the appearance immediately or **Reset defaults** and **Save** to restore the original style. Settings are saved for your Windows account.
+To style all five palettes, right-click the tray icon and choose **Appearance...**. Choose **Original**, **Light**, **Midnight**, or **High contrast** and use **Choose font...** to adjust the typeface, size, bold, or italic. The dialog previews normal and selected tiles. Choose **Save** to apply the appearance immediately or **Reset defaults** and **Save** to restore the original style. Settings are saved for your Windows account.
 
 ### Teams webhook setup
 
